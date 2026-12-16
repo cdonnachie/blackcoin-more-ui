@@ -1,0 +1,159 @@
+'use strict';
+// Staking tab: whether the wallet stakes and, if not, why; unlock for staking; the switch; and
+// the rewards. Uses fmtWeight, fmtBlk, fmtDuration, fmtInt, fmtAgo and pollStaking from app.js.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const EXPLORER_BLOCK = 'https://chainz.cryptoid.info/blk/block.dws?';
+  let last = null;
+
+  // What the wallet is doing, in a word and a sentence, with what the page offers to change it
+  function view(s) {
+    const blk = (n) => fmtBlk(n);
+    if (!s.enabled) {
+      return { word: 'Switched off', kind: 'bad', short: 'Staking is switched off.', reason: 'Staking is switched off, so the wallet does not take part in making blocks.', toggle: true };
+    }
+    if (s.synced === false) {
+      return { word: 'Waiting for the sync', kind: 'sync', short: 'Stakes once the node has caught up.', reason: 'The node stakes once it has caught up with the chain.', toggle: true };
+    }
+    if (s.encryption === 'locked') {
+      return { word: 'Locked', kind: 'bad', short: 'Unlock the wallet for staking.', reason: 'The wallet is encrypted and locked, so it cannot stake. Unlock it for staking; it stays unlocked for staking until the node restarts.', unlock: true, toggle: true };
+    }
+    if (s.staking) {
+      return {
+        word: 'Staking',
+        kind: 'ok',
+        short: s.expectedTime ? `Expected to make a block about every ${fmtDuration(s.expectedTime)}.` : 'The wallet is staking.',
+        reason: `The wallet is staking ${blk(s.weight / 1e8)}.${s.expectedTime ? ` At the network's current stake it can expect a reward about every ${fmtDuration(s.expectedTime)}; the real gaps vary a lot.` : ''}`,
+        toggle: true,
+      };
+    }
+    const held = (s.balance || 0) + (s.maturing || 0);
+    if (!held) {
+      return { word: 'Nothing to stake', kind: 'wait', short: 'Send BLK to this wallet to stake it.', reason: 'The wallet holds no BLK. Send some to one of its addresses on the Wallet tab; it stakes once those coins have 500 confirmations.', toggle: true };
+    }
+    if (s.reserve != null && s.reserve >= (s.balance || 0) && s.balance > 0) {
+      return { word: 'All kept back', kind: 'wait', short: 'The whole balance is kept back from staking.', reason: `The setting to keep ${blk(s.reserve)} back from staking covers the whole balance. Lower it on the Settings tab.`, toggle: true };
+    }
+    return {
+      word: 'Waiting for coins to mature',
+      kind: 'wait',
+      short: `Coins stake once they have ${fmtInt(s.stakeDepth)} confirmations.`,
+      reason: `The wallet holds ${blk(held)}, but coins stake only once they have ${fmtInt(s.stakeDepth)} confirmations, about ${fmtDuration(s.stakeDepth * 64)}. New coins and fresh rewards wait that long.`,
+      toggle: true,
+    };
+  }
+  window.stakingView = view;
+
+  function say(el, text, kind = '') {
+    el.className = kind ? `small ${kind}` : 'small';
+    el.textContent = text;
+  }
+
+  async function post(action, body) {
+    try {
+      const res = await fetch(`api/wallet/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    } catch {
+      return { error: 'The dashboard cannot reach its server.' };
+    }
+  }
+
+  function rewardRow(r) {
+    const tr = document.createElement('tr');
+    const when = document.createElement('td');
+    when.textContent = fmtAgo(r.time);
+    when.title = new Date(r.time * 1000).toLocaleString();
+    const block = document.createElement('td');
+    block.className = 'num mono';
+    if (r.height != null) {
+      const a = document.createElement('a');
+      a.href = EXPLORER_BLOCK + r.height + '.htm';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = fmtInt(r.height);
+      block.append(a);
+    } else block.textContent = '–';
+    const amount = document.createElement('td');
+    amount.className = 'num mono';
+    amount.textContent = fmtBlk(r.amount);
+    const state = document.createElement('td');
+    state.textContent = r.maturing ? `Maturing${r.confirmations != null ? `, ${fmtInt(r.confirmations)} of 500` : ''}` : 'Mature';
+    tr.append(when, block, amount, state);
+    return tr;
+  }
+
+  function update(s) {
+    if (!s || s.state !== 'running') return;
+    last = s;
+    $('st-nowallet').hidden = s.wallet;
+    $('st-body').hidden = !s.wallet;
+    if (!s.wallet) return;
+    const v = view(s);
+    $('st-dot').className = `dot ${v.kind === 'ok' ? 'ok' : v.kind === 'bad' ? 'bad' : v.kind === 'sync' ? 'sync' : ''}`;
+    $('st-word').textContent = v.word;
+    $('st-reason').textContent = v.reason;
+    $('st-unlock-form').hidden = !v.unlock;
+    $('st-unlock-note').hidden = s.encryption !== 'staking';
+    const toggle = $('st-toggle');
+    toggle.hidden = !v.toggle;
+    toggle.textContent = s.enabled ? 'Turn staking off' : 'Turn staking on';
+
+    $('st-weight').textContent = fmtWeight(s.weight);
+    $('st-netweight').textContent = s.netWeight ? fmtWeight(s.netWeight) : '–';
+    $('st-share').textContent = s.netWeight && s.weight ? `${(100 * s.weight / s.netWeight).toPrecision(2)}%` : '–';
+    $('st-expected').textContent = s.staking && s.expectedTime ? `about ${fmtDuration(s.expectedTime)}` : '–';
+    $('st-reserve').textContent = s.reserve == null ? '–' : s.reserve ? fmtBlk(s.reserve) : 'nothing';
+    $('st-donation').textContent = s.donation == null ? '–' : `${s.donation}% of each reward${s.donation === 20 ? ' (Blackcoin More\'s default)' : ''}, set on the Settings tab`;
+    $('st-weight-note').textContent = s.weight
+      ? ''
+      : 'Staking with counts the coins that can stake now: mature, and not kept back.';
+
+    const r = s.rewards;
+    $('st-day').textContent = fmtBlk(r.day);
+    $('st-week').textContent = fmtBlk(r.week);
+    $('st-month').textContent = fmtBlk(r.month);
+    $('st-total').textContent = `${fmtBlk(r.total)} from ${fmtInt(r.count)} block${r.count === 1 ? '' : 's'}`;
+    const notes = [];
+    if (r.maturing) notes.push(`${fmtBlk(r.maturing)} still maturing.`);
+    if (r.orphaned) notes.push(`${fmtInt(r.orphaned)} block${r.orphaned === 1 ? ' was' : 's were'} beaten by another at the same height and left no reward; that happens now and then.`);
+    if (r.first) notes.push(`From the wallet's latest transactions, back to ${new Date(r.first * 1000).toLocaleDateString()}. Amounts are after the development fund's share.`);
+    $('st-rewards-note').textContent = notes.join(' ');
+    if (r.recent.length) $('st-rows').replaceChildren(...r.recent.map(rewardRow));
+    else {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.className = 'muted';
+      td.textContent = 'No rewards yet.';
+      tr.append(td);
+      $('st-rows').replaceChildren(tr);
+    }
+  }
+
+  $('st-unlock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.currentTarget.querySelector('button');
+    btn.disabled = true;
+    say($('st-msg'), 'Unlocking…');
+    const r = await post('unlock', { passphrase: $('st-pass').value, staking: true });
+    btn.disabled = false;
+    $('st-pass').value = '';
+    say($('st-msg'), r.error || 'Unlocked for staking.', r.error ? 'bad' : 'ok');
+    pollStaking();
+  });
+
+  $('st-toggle').addEventListener('click', async () => {
+    if (!last) return;
+    const btn = $('st-toggle');
+    btn.disabled = true;
+    const on = !last.enabled;
+    const r = await post('staking', { on });
+    btn.disabled = false;
+    say($('st-msg'), r.error || (r.staking ? 'Staking switched on.' : 'Staking switched off.'), r.error ? 'bad' : 'ok');
+    pollStaking();
+  });
+
+  $('st-go-wallet').addEventListener('click', () => document.querySelector('.tabs [data-tab="wallet"]').click());
+
+  window.stakingPanel = { update };
+})();
