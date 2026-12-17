@@ -130,6 +130,15 @@ encrypted from the start if a passphrase is given, and loaded at every start. Th
 Only one wallet change runs at a time, a wrong passphrase costs a second, and a passphrase
 or key is passed to the node and dropped: never logged, stored or returned.
 
+## Peers refused
+
+Peers whose user agent is `/Blackcoin:30.x/` run a daemon that follows a separate chain, and
+the Blackcoin project has asked operators not to run it. Every 5 seconds the dashboard checks
+the node's peers and bans the /24 (IPv6: /48) of any such peer for a year with `setban`, since
+its operator runs many nodes in neighbouring addresses. A banned address is never dialled and
+is refused inbound, and the ban list outlives restarts; `listbanned` shows it and
+`clearbanned` empties it. Onion and I2P peers are disconnected only. Each one is logged.
+
 ## A node that is busy
 
 A node verifying blocks holds `cs_main` for long stretches and does not answer while it

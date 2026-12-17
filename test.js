@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
-  encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem,
+  encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -126,6 +126,19 @@ test('a peer’s network is derived when the node does not report it', () => {
   assert.equal(peerNetwork({ addr: '[2a01:4f8::1]:15714' }), 'ipv6');
   assert.equal(peerNetwork({ addr: '203.0.113.9:15714' }), 'ipv4');
   assert.equal(peerNetwork({}), 'ipv4', 'no address at all does not throw');
+});
+
+test('Blackcoin 30.x peers are refused, by subnet where there is an IP', () => {
+  const refused = peersToRefuse([
+    { id: 1, addr: '209.200.239.108:35639', subver: '/Blackcoin:30.1.7/' },
+    { id: 2, addr: '[2a01:4f8::1]:41000', subver: '/Blackcoin:30.0.0/' },
+    { id: 3, addr: 'abcdefghij234567.onion:15714', network: 'onion', subver: '/Blackcoin:30.2.1/' },
+    { id: 4, addr: '45.157.179.179:15714', subver: '/Blackcoin More:28.4.2/' },
+    { id: 5, addr: '64.31.61.150:15714', subver: '/Blackcoin More:26.2.0/' },
+    { id: 6, addr: '198.51.100.7:15714', subver: '/Blackcoin:3.0.1/' },
+    { id: 7, addr: '198.51.100.8:15714', subver: '' },
+  ]);
+  assert.deepEqual(refused.map((p) => [p.id, p.subnet]), [[1, '209.200.239.0/24'], [2, '2a01:4f8::1/48'], [3, null]]);
 });
 
 test('widget numbers carry their own unit', () => {

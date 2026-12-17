@@ -860,6 +860,43 @@ async function walletPost(req, res, action) {
   }
 }
 
+// Peers running the Blackcoin 30.x daemon, which follows a separate chain, are banned. Its
+// operator runs many nodes in neighbouring addresses, so the ban covers the /24 (IPv6: /48). A
+// banned address is never dialled again and is refused inbound, and the ban list outlives
+// restarts. Onion and I2P peers have no IP to ban, so they are only disconnected.
+const REFUSED_AGENT = /^\/Blackcoin:30\./;
+const REFUSE_MS = 5000;
+const BAN_SECONDS = 365 * 86400;
+
+function peersToRefuse(peers) {
+  return peers.filter((p) => REFUSED_AGENT.test(String(p.subver || ''))).map((p) => {
+    const addr = String(p.addr || '');
+    const v6 = /^\[([0-9a-f:]+)\]/i.exec(addr);
+    const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+:\d+$/.exec(addr);
+    let subnet = null;
+    if (v4) subnet = `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+    else if (v6 && peerNetwork(p) === 'ipv6') subnet = `${v6[1]}/48`;
+    return { id: p.id, subnet, agent: p.subver };
+  });
+}
+
+async function refusePeers() {
+  for (;;) {
+    try {
+      const [peers] = await rpcBatch([['getpeerinfo']]);
+      for (const p of peersToRefuse(peers)) {
+        // setban disconnects the peer too; disconnecting by id covers onion peers and a ban that
+        // already existed (it fails with "already banned" then)
+        const calls = [['disconnectnode', ['', p.id]]];
+        if (p.subnet) calls.unshift(['setban', [p.subnet, 'add', BAN_SECONDS]]);
+        await rpcSettled(calls);
+        console.log(`Refused peer ${p.subnet || `#${p.id}`} running ${p.agent}`);
+      }
+    } catch { /* node not up yet */ }
+    await sleep(REFUSE_MS);
+  }
+}
+
 // Live updates: one watcher on the node for every open page, passed on as server-sent events
 const clients = new Set();
 const MAX_CLIENTS = 64;
@@ -1108,11 +1145,12 @@ if (require.main === module) {
   }
   server.listen(PORT, () => console.log(`Blackcoin More dashboard on port ${PORT}, node RPC at ${RPC_BASE}`));
   watchBlocks();
+  refusePeers();
   // Node as PID 1 ignores SIGTERM unless told otherwise; nothing here needs flushing
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 }
 
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
-  encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem,
+  encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
 };
