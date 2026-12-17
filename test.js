@@ -8,6 +8,7 @@ const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
+  explainWarnings,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -139,6 +140,16 @@ test('Blackcoin 30.x peers are refused, by subnet where there is an IP', () => {
     { id: 7, addr: '198.51.100.8:15714', subver: '' },
   ]);
   assert.deepEqual(refused.map((p) => [p.id, p.subnet]), [[1, '209.200.239.0/24'], [2, '2a01:4f8::1/48'], [3, null]]);
+});
+
+test('warnings show once, and the fork warning is explained only on the right chain', () => {
+  const fork = 'Warning: We do not appear to fully agree with our peers! You may need to upgrade, or other nodes may need to upgrade.';
+  const other = 'This is a pre-release test build';
+  const right = explainWarnings([fork, other, fork, ''], true);
+  assert.equal(right.length, 2);
+  assert.match(right[0], /Blackcoin 30\.x chain/);
+  assert.equal(right[1], other);
+  assert.deepEqual(explainWarnings([fork, fork], false), [fork], 'unexplained off the right chain');
 });
 
 test('widget numbers carry their own unit', () => {

@@ -133,13 +133,35 @@ async function currentWallet() {
 
 const walletRpc = (calls, timeoutMs, name) => rpcBatch(calls, timeoutMs, name);
 
+// The separate Blackcoin 30.x chain left at this block, with a block current releases reject. Its
+// branch has more work than the real chain, so every node that has seen it warns that it "does
+// not agree with its peers" and that the chain state may be corrupt. Neither is true of a node
+// holding the right block here, and "you may need to upgrade" would point at the wrong client.
+const FORK_HEIGHT = 6131636;
+const FORK_RIGHT = '6c4cf9de86d9791779f6be345b0679b55e5482c6a10151aaff08b534b7d30352';
+const PEERS_DISAGREE = /do not appear to fully agree with our peers/i;
+const FORK_EXPLAINED = 'The node knows of a chain with more work than its own that it refuses to follow: the separate '
+  + `Blackcoin 30.x chain, which broke from Blackcoin at block ${FORK_HEIGHT.toLocaleString('en')} with a block the `
+  + 'rules reject. The node holds the right block there and is on the Blackcoin More chain, so its warning that it '
+  + 'disagrees with its peers needs no action. Do not install another client because of it.';
+let onRightChain = false;
+
+function explainWarnings(warnings, rightChain) {
+  return [...new Set(warnings.filter(Boolean))]
+    .map((w) => (rightChain && PEERS_DISAGREE.test(w) ? FORK_EXPLAINED : w));
+}
+
 async function status() {
   const [chain, net, peers, mempool, totals] = await rpcBatch([
     ['getblockchaininfo'], ['getnetworkinfo'], ['getpeerinfo'], ['getmempoolinfo'], ['getnettotals'],
   ]);
   const [tip] = await rpcSettled([['getblockheader', [chain.bestblockhash]]]);
   const tipTime = tip.ok ? tip.value.time : (chain.mediantime ?? null);
-  const warnings = [].concat(chain.warnings || [], net.warnings || []).filter(Boolean);
+  if (!onRightChain && chain.chain === 'main' && chain.blocks >= FORK_HEIGHT) {
+    const [h] = await rpcSettled([['getblockhash', [FORK_HEIGHT]]]);
+    onRightChain = h.ok && h.value === FORK_RIGHT;
+  }
+  const warnings = explainWarnings([].concat(chain.warnings || [], net.warnings || []), onRightChain);
   const inbound = net.connections_in ?? peers.filter((p) => p.inbound).length;
   // Where this node is: the public address most peers say they see it at
   const seen = new Map();
@@ -1153,4 +1175,5 @@ if (require.main === module) {
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
+  explainWarnings,
 };
