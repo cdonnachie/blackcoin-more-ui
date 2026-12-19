@@ -365,6 +365,50 @@ function maturity(utxos, depth) {
   };
 }
 
+// When the wallet started staking without a break, for "Staking since". Checked in the background
+// so it is right without the page open, and kept in the settings folder across restarts. Starting
+// again (after a reward, while its coins re-mature) or another wallet begins a new record.
+// A function: SETTINGS_DIR is declared further down
+const sinceFile = () => SETTINGS_DIR && path.join(SETTINGS_DIR, 'staking-since.json');
+const SINCE_MS = 60000;
+let stakingSince = null;
+
+function nextSince(prev, wallet, staking, now) {
+  if (!staking) return null;
+  if (prev && prev.wallet === wallet) return prev;
+  return { wallet, since: now };
+}
+
+function loadSince() {
+  try {
+    const v = JSON.parse(fs.readFileSync(sinceFile(), 'utf8'));
+    if (typeof v.wallet === 'string' && Number.isFinite(v.since)) return v;
+  } catch { /* none yet */ }
+  return null;
+}
+
+async function trackStaking() {
+  stakingSince = loadSince();
+  for (;;) {
+    try {
+      const name = await currentWallet();
+      let on = false;
+      if (name != null) [{ staking: on }] = await walletRpc([['getstakinginfo']], undefined, name);
+      const next = nextSince(stakingSince, name, Boolean(on), Math.floor(Date.now() / 1000));
+      if (next !== stakingSince) {
+        stakingSince = next;
+        if (sinceFile()) {
+          try {
+            if (next) fs.writeFileSync(sinceFile(), JSON.stringify(next));
+            else fs.rmSync(sinceFile(), { force: true });
+          } catch { /* the folder is not writable: kept in memory only */ }
+        }
+      }
+    } catch { /* node not up yet: keep what we had */ }
+    await sleep(SINCE_MS);
+  }
+}
+
 async function staking() {
   const name = await currentWallet();
   if (name == null) return { state: 'running', wallet: false };
@@ -398,6 +442,7 @@ async function staking() {
     reserve: reserve.ok ? Number(reserve.value.amount) || 0 : null,
     donation: settings.donatetodevfund,
     stakeDepth,
+    stakingSince: s.staking && stakingSince && stakingSince.wallet === name ? stakingSince.since : null,
     maturity: unspent.ok && Array.isArray(unspent.value) ? maturity(unspent.value, stakeDepth) : null,
     ...encryptionOf(winfo.ok ? winfo.value : null),
     rewards: stakeRewards(transactions.ok && Array.isArray(transactions.value) ? transactions.value : []),
@@ -1180,7 +1225,9 @@ if (require.main === module) {
     if (SETTINGS_DIR) {
       fs.mkdirSync(SETTINGS_DIR, { recursive: true });
       fs.chownSync(SETTINGS_DIR, uid, gid);
-      try { fs.chownSync(SETTINGS_FILE, uid, gid); } catch { /* not saved yet */ }
+      for (const f of [SETTINGS_FILE, sinceFile()]) {
+        try { fs.chownSync(f, uid, gid); } catch { /* not saved yet */ }
+      }
     }
     process.setgroups([]);
     process.setgid(gid);
@@ -1189,6 +1236,7 @@ if (require.main === module) {
   server.listen(PORT, () => console.log(`Blackcoin More dashboard on port ${PORT}, node RPC at ${RPC_BASE}`));
   watchBlocks();
   refusePeers();
+  trackStaking();
   // Node as PID 1 ignores SIGTERM unless told otherwise; nothing here needs flushing
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 }
@@ -1196,5 +1244,5 @@ if (require.main === module) {
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings, maturity,
+  explainWarnings, maturity, nextSince,
 };

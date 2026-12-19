@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings, maturity,
+  explainWarnings, maturity, nextSince,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -208,4 +208,13 @@ test('maturity counts down from the most and least confirmed coins short of the 
     { confirmations: 600, amount: 5 }, { confirmations: 498, amount: 1 }, { confirmations: 498, amount: 2 },
     { confirmations: 10, amount: 3 }, { confirmations: -1, amount: 4 },
   ], 500), { nextBlocks: 2, nextAmount: 3, lastBlocks: 500, amount: 10 });
+});
+
+test('staking since: starts when staking starts, ends when it stops, restarts for another wallet', () => {
+  assert.equal(nextSince(null, 'w', false, 100), null);
+  const a = nextSince(null, 'w', true, 100);
+  assert.deepEqual(a, { wallet: 'w', since: 100 });
+  assert.equal(nextSince(a, 'w', true, 200), a);
+  assert.equal(nextSince(a, 'w', false, 300), null);
+  assert.deepEqual(nextSince(a, 'other', true, 400), { wallet: 'other', since: 400 });
 });

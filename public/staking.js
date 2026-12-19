@@ -52,6 +52,17 @@
   }
   window.stakingView = view;
 
+  // Each block is a fresh draw, so time already spent staking does not shorten the wait. What can be
+  // said is the chance of at least one reward within a stretch: 1 - e^(-t / expected).
+  function chance(expected) {
+    const pct = (t) => {
+      const p = 100 * (1 - Math.exp(-t / expected));
+      return p < 1 ? 'under 1%' : p > 99 ? 'over 99%' : `${Math.round(p)}%`;
+    };
+    return `${pct(86400)} in the next 24h, ${pct(7 * 86400)} in 7 days`;
+  }
+  window.stakingChance = chance;
+
   function say(el, text, kind = '') {
     el.className = kind ? `small ${kind}` : 'small';
     el.textContent = text;
@@ -110,6 +121,10 @@
     $('st-netweight').textContent = s.netWeight ? fmtWeight(s.netWeight) : '–';
     $('st-share').textContent = s.netWeight && s.weight ? `${(100 * s.weight / s.netWeight).toPrecision(2)}%` : '–';
     $('st-expected').textContent = s.staking && s.expectedTime ? `about ${fmtDuration(s.expectedTime)}` : '–';
+    $('st-chance').textContent = s.staking && s.expectedTime ? chance(s.expectedTime) : '–';
+    const since = $('st-since');
+    since.textContent = s.stakingSince ? fmtDuration(Date.now() / 1000 - s.stakingSince) : '–';
+    since.title = s.stakingSince ? new Date(s.stakingSince * 1000).toLocaleString() : '';
     $('st-reserve').textContent = s.reserve == null ? '–' : s.reserve ? fmtBlk(s.reserve) : 'nothing';
     $('st-donation').textContent = s.donation == null ? '–' : `${s.donation}% of each reward${s.donation === 20 ? ' (Blackcoin More\'s default)' : ''}, set on the Settings tab`;
     $('st-weight-note').textContent = s.weight
