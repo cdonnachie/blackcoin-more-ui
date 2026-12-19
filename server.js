@@ -347,13 +347,32 @@ function stakeRewards(transactions, now = Math.floor(Date.now() / 1000)) {
 
 // Coins become stakeable 500 blocks after they arrive (nCoinbaseMaturity on mainnet)
 const STAKE_DEPTH = { main: 500 };
+const MAX_STAKE_DEPTH = Math.max(...Object.values(STAKE_DEPTH));
+
+// When the coins still short of the stake depth get there: the first ones (the most confirmed) and
+// the last. Blocks left, not seconds: the page turns them into time.
+function maturity(utxos, depth) {
+  const waiting = utxos.filter((u) => (u.confirmations || 0) < depth);
+  if (!waiting.length) return null;
+  const confs = waiting.map((u) => Math.max(0, u.confirmations || 0));
+  const top = Math.max(...confs);
+  const amountAt = (c) => coin(waiting.filter((u) => Math.max(0, u.confirmations || 0) === c).reduce((a, u) => a + (u.amount || 0), 0));
+  return {
+    nextBlocks: depth - top,
+    nextAmount: amountAt(top),
+    lastBlocks: depth - Math.min(...confs),
+    amount: coin(waiting.reduce((a, u) => a + (u.amount || 0), 0)),
+  };
+}
 
 async function staking() {
   const name = await currentWallet();
   if (name == null) return { state: 'running', wallet: false };
-  const [info, winfo, balances, reserve, transactions, chain] = await rpcSettled([
+  const [info, winfo, balances, reserve, transactions, chain, unspent] = await rpcSettled([
     ['getstakinginfo'], ['getwalletinfo'], ['getbalances'], ['reservebalance'],
     ['listtransactions', ['*', TRANSACTIONS_READ, 0, true]], ['getblockchaininfo'],
+    // Coins short of the stake depth, stake rewards included
+    ['listunspent', [0, MAX_STAKE_DEPTH - 1, [], true, { include_immature_coinbase: true }]],
   ], name);
   throwIfWarmingUp([info, winfo]);
   if (!info.ok) throw new RpcError(info.code, info.message);
@@ -361,6 +380,7 @@ async function staking() {
   const mine = balances.ok ? balances.value.mine : {};
   const settings = readSettings().values;
   const net = chain.ok ? chain.value.chain : s.chain;
+  const stakeDepth = STAKE_DEPTH[net] ?? 10;
   return {
     state: 'running',
     wallet: true,
@@ -377,7 +397,8 @@ async function staking() {
     maturing: (mine.stake || 0) + (mine.immature || 0),
     reserve: reserve.ok ? Number(reserve.value.amount) || 0 : null,
     donation: settings.donatetodevfund,
-    stakeDepth: STAKE_DEPTH[net] ?? 10,
+    stakeDepth,
+    maturity: unspent.ok && Array.isArray(unspent.value) ? maturity(unspent.value, stakeDepth) : null,
     ...encryptionOf(winfo.ok ? winfo.value : null),
     rewards: stakeRewards(transactions.ok && Array.isArray(transactions.value) ? transactions.value : []),
   };
@@ -1175,5 +1196,5 @@ if (require.main === module) {
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings,
+  explainWarnings, maturity,
 };

@@ -34,11 +34,19 @@
     if (s.reserve != null && s.reserve >= (s.balance || 0) && s.balance > 0) {
       return { word: 'All kept back', kind: 'wait', short: 'The whole balance is kept back from staking.', reason: `The setting to keep ${blk(s.reserve)} back from staking covers the whole balance. Lower it on the Settings tab.`, toggle: true };
     }
+    // Blocks left to time, at the 64 s target spacing
+    const left = (blocks) => `${fmtInt(blocks)} ${blocks === 1 ? 'block' : 'blocks'}, about ${fmtDuration(blocks * 64)}`;
+    const m = s.maturity;
+    let when = `New coins and fresh rewards wait about ${fmtDuration(s.stakeDepth * 64)}.`;
+    if (m) {
+      when = `${m.nextAmount < m.amount ? `The first ${blk(m.nextAmount)}` : 'They'} can stake in ${left(m.nextBlocks)}`;
+      when += m.lastBlocks > m.nextBlocks ? `, and all ${blk(m.amount)} in ${left(m.lastBlocks)}.` : '.';
+    }
     return {
       word: 'Waiting for coins to mature',
       kind: 'wait',
-      short: `Coins stake once they have ${fmtInt(s.stakeDepth)} confirmations.`,
-      reason: `The wallet holds ${blk(held)}, but coins stake only once they have ${fmtInt(s.stakeDepth)} confirmations, about ${fmtDuration(s.stakeDepth * 64)}. New coins and fresh rewards wait that long.`,
+      short: m ? `Can stake in about ${fmtDuration(m.nextBlocks * 64)}.` : `Coins stake once they have ${fmtInt(s.stakeDepth)} confirmations.`,
+      reason: `The wallet holds ${blk(held)}, but coins stake only once they have ${fmtInt(s.stakeDepth)} confirmations. ${when}`,
       toggle: true,
     };
   }

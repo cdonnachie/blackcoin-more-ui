@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings,
+  explainWarnings, maturity,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -195,4 +195,17 @@ test('a node too busy to answer is not called absent', () => {
   });
   assert.equal(classifyFetchError(refused).code, 'unreachable');
   assert.equal(classifyFetchError(undefined).code, 'unreachable');
+});
+
+test('maturity counts down from the most and least confirmed coins short of the depth', () => {
+  assert.equal(maturity([], 500), null);
+  assert.equal(maturity([{ confirmations: 500, amount: 1 }], 500), null);
+  // The screenshot case: one coin at 323 confirmations
+  assert.deepEqual(maturity([{ confirmations: 323, amount: 919.5074511 }], 500),
+    { nextBlocks: 177, nextAmount: 919.5074511, lastBlocks: 177, amount: 919.5074511 });
+  // Mature coins are left out; an unconfirmed one (0 or -1) waits the full depth
+  assert.deepEqual(maturity([
+    { confirmations: 600, amount: 5 }, { confirmations: 498, amount: 1 }, { confirmations: 498, amount: 2 },
+    { confirmations: 10, amount: 3 }, { confirmations: -1, amount: 4 },
+  ], 500), { nextBlocks: 2, nextAmount: 3, lastBlocks: 500, amount: 10 });
 });
