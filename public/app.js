@@ -90,6 +90,14 @@ function row(cells) {
   return tr;
 }
 
+// "DE" -> "Germany", from the browser's own list; the code itself if it has no name
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch { /* old browser */ }
+function countryName(code) {
+  if (!code) return '–';
+  try { return regionNames?.of(code) || code; } catch { return code; }
+}
+
 function placeholder(tbody, span, text) {
   const tr = document.createElement('tr');
   const td = document.createElement('td');
@@ -209,6 +217,7 @@ function renderStatus(s) {
     .map((p) => row([
       [p.addr, 'mono'],
       [p.network],
+      [countryName(p.place?.country)],
       [p.inbound ? 'Inbound' : 'Outbound'],
       [(p.version || '').replace(/^\/|\/$/g, '')],
       [p.height >= 0 ? fmtInt(p.height) : '–', 'num mono'],
@@ -216,7 +225,7 @@ function renderStatus(s) {
       [fmtDuration(Date.now() / 1000 - p.since), 'num'],
     ]));
   if (rows.length) $('peer-rows').replaceChildren(...rows);
-  else placeholder($('peer-rows'), 7, 'No peers yet.');
+  else placeholder($('peer-rows'), 8, 'No peers yet.');
 
   localAddresses = node.localAddresses;
   renderP2p();
