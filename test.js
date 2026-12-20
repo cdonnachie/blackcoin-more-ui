@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings, maturity, nextSince,
+  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -210,11 +210,33 @@ test('maturity counts down from the most and least confirmed coins short of the 
   ], 500), { nextBlocks: 2, nextAmount: 3, lastBlocks: 500, amount: 10 });
 });
 
-test('staking since: starts when staking starts, ends when it stops, restarts for another wallet', () => {
-  assert.equal(nextSince(null, 'w', false, 100), null);
-  const a = nextSince(null, 'w', true, 100);
-  assert.deepEqual(a, { wallet: 'w', since: 100 });
-  assert.equal(nextSince(a, 'w', true, 200), a);
-  assert.equal(nextSince(a, 'w', false, 300), null);
-  assert.deepEqual(nextSince(a, 'other', true, 400), { wallet: 'other', since: 400 });
+test('wait start: the later of the last reward and when the coins matured', () => {
+  // Confirmations 600 at tip 1000: in block 401, at depth 500 from block 900
+  assert.equal(maturedHeight([{ confirmations: 600 }, { confirmations: 520 }, { confirmations: 3 }], 500, 1000), 900);
+  assert.equal(maturedHeight([{ confirmations: 499 }], 500, 1000), null, 'nothing mature');
+  assert.equal(stakeStart(null, 50), null);
+  assert.deepEqual(stakeStart(100, null), { from: 100, reward: false }, 'no reward yet');
+  assert.deepEqual(stakeStart(100, 300), { from: 300, reward: true }, 'other coins kept staking after the reward');
+  assert.deepEqual(stakeStart(400, 300), { from: 400, reward: false }, 'the reward used every coin, which matured again');
+});
+
+test('staking time: counts minutes staking at both ends, not gaps or other waits', () => {
+  assert.equal(nextTrack(null, null, 100, true, 200), null);
+  assert.equal(nextTrack(null, 'w', null, true, 200), null);
+  let t = nextTrack(null, 'w', 100, true, 200);
+  assert.deepEqual(t, { wallet: 'w', from: 100, staked: 0, tracked: 200, last: 200, staking: true });
+  t = nextTrack(t, 'w', 100, true, 260);
+  assert.equal(t.staked, 60);
+  t = nextTrack(t, 'w', 100, false, 320); // stopped staking during this minute: not counted
+  assert.equal(t.staked, 60);
+  t = nextTrack(t, 'w', 100, true, 380); // started again: the minute before was not staking
+  assert.equal(t.staked, 60);
+  t = nextTrack(t, 'w', 100, true, 440);
+  assert.equal(t.staked, 120);
+  t = nextTrack(t, 'w', 100, true, 3000); // dashboard and node were down
+  assert.equal(t.staked, 120);
+  assert.equal(t.tracked, 200);
+  const r = nextTrack(t, 'w', 2500, true, 3060); // a reward: a new wait
+  assert.deepEqual([r.staked, r.from, r.tracked], [0, 2500, 3060]);
+  assert.equal(nextTrack(t, 'other', 100, true, 3060).staked, 0, 'another wallet');
 });

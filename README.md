@@ -13,7 +13,7 @@ and the wallet's actions below.
 | `/api/status` | `getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getnettotals`, then `getblockheader` for the tip |
 | `/api/blocks` | `getblockcount`, `getblockhash`, `getblockheader` |
 | `/api/network` | `getdifficulty`, and block counts and stake weight from the chart history |
-| `/api/staking` | `getstakinginfo`, `getwalletinfo`, `getbalances`, `reservebalance`, `listtransactions`, `getblockchaininfo` |
+| `/api/staking` | `getstakinginfo`, `getwalletinfo`, `getbalances`, `reservebalance`, `listtransactions`, `getblockchaininfo`, `listunspent`, and `getblockhash`/`getblockheader` for when the coins matured |
 | `/api/wallet` | `listwallets` (and `listwalletdir`, `loadwallet` when none is loaded), `getbalances`, `getwalletinfo`, `listunspent`, `listreceivedbyaddress`, `listtransactions` |
 | `/api/wallet/<action>` (POST) | `create`: `createwallet`; `address`: `getnewaddress`; `unlock`: `walletpassphrase`, fully or for staking only; `lock`: `walletlock`; `encrypt`: `encryptwallet`; `passphrase`: `walletpassphrasechange`; `quote`: `fundrawtransaction`; `send`: `sendtoaddress`; `key`: `getaddressinfo`, `listdescriptors true`; `import`: `importdescriptors`; `staking`: `staking` |
 | `/api/wallet-backup` (POST) | `getwalletinfo`, `backupwallet` into `TRANSFER_DIR`; the file is sent and removed |
@@ -70,6 +70,15 @@ An encrypted wallet starts locked after every restart of the node or the app, an
 does not keep the passphrase, so it has to be unlocked for staking again. Unlocking for
 staking only (`walletpassphrase <passphrase> 100000000 true`) lets it stake while sending
 still needs the passphrase.
+
+**Since last reward** (or **since coins matured**, before the first) is the wait so far: from
+the later of the last reward and the time the longest-held coin reached 500 confirmations,
+from `listunspent` and the block header at that height, so restarts do not reset it. Every
+16-second slot is a fresh draw, so it is a dry spell, not a countdown. The dashboard also
+checks `getstakinginfo` every minute and counts the minutes the wallet was staking at both
+ends, kept in `SETTINGS_DIR/staking-time.json`; when the wallet was not staking for part of
+the wait (node stopped, wallet locked), the page shows how much of it was spent staking, as
+far as it has counted.
 
 Weights come from `getstakinginfo` (in satoshis, shown in BLK). The Network tile and the
 charts estimate the network's stake from block difficulties the way the node does

@@ -101,6 +101,28 @@
     return tr;
   }
 
+  // How long the wallet has waited for a reward: from its last one, or from when its coins matured.
+  // The time it was not staking (node stopped, wallet locked) is shown once there was any, as far
+  // as the dashboard has counted it.
+  const GAP_SHOWN = 300;
+  function sinceText(s) {
+    const el = $('st-since');
+    $('st-since-label').textContent = s.start && !s.start.reward ? 'Since coins matured' : 'Since last reward';
+    if (!s.start) { el.textContent = '–'; el.title = ''; return; }
+    const now = Date.now() / 1000;
+    let text = fmtDuration(now - s.start.from);
+    let title = `Since ${new Date(s.start.from * 1000).toLocaleString()}`;
+    const t = s.staked;
+    if (t) {
+      const span = now - t.tracked;
+      const whole = t.tracked - s.start.from < 120;
+      if (span - t.seconds >= GAP_SHOWN) text += whole ? `, staking ${fmtDuration(t.seconds)} of it` : `, staking ${fmtDuration(t.seconds)} of the last ${fmtDuration(span)}`;
+      if (!whole) title += `. Time spent staking is counted from ${new Date(t.tracked * 1000).toLocaleString()}`;
+    }
+    el.textContent = text;
+    el.title = title;
+  }
+
   function update(s) {
     if (!s || s.state !== 'running') return;
     last = s;
@@ -122,9 +144,7 @@
     $('st-share').textContent = s.netWeight && s.weight ? `${(100 * s.weight / s.netWeight).toPrecision(2)}%` : '–';
     $('st-expected').textContent = s.staking && s.expectedTime ? `about ${fmtDuration(s.expectedTime)}` : '–';
     $('st-chance').textContent = s.staking && s.expectedTime ? chance(s.expectedTime) : '–';
-    const since = $('st-since');
-    since.textContent = s.stakingSince ? fmtDuration(Date.now() / 1000 - s.stakingSince) : '–';
-    since.title = s.stakingSince ? new Date(s.stakingSince * 1000).toLocaleString() : '';
+    sinceText(s);
     $('st-reserve').textContent = s.reserve == null ? '–' : s.reserve ? fmtBlk(s.reserve) : 'nothing';
     $('st-donation').textContent = s.donation == null ? '–' : `${s.donation}% of each reward${s.donation === 20 ? ' (Blackcoin More\'s default)' : ''}, set on the Settings tab`;
     $('st-weight-note').textContent = s.weight

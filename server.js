@@ -350,7 +350,6 @@ function stakeRewards(transactions, now = Math.floor(Date.now() / 1000)) {
 
 // Coins become stakeable 500 blocks after they arrive (nCoinbaseMaturity on mainnet)
 const STAKE_DEPTH = { main: 500 };
-const MAX_STAKE_DEPTH = Math.max(...Object.values(STAKE_DEPTH));
 
 // When the coins still short of the stake depth get there: the first ones (the most confirmed) and
 // the last. Blocks left, not seconds: the page turns them into time.
@@ -368,59 +367,93 @@ function maturity(utxos, depth) {
   };
 }
 
-// When the wallet started staking without a break, for "Staking since". Checked in the background
-// so it is right without the page open, and kept in the settings folder across restarts. Starting
-// again (after a reward, while its coins re-mature) or another wallet begins a new record.
-// A function: SETTINGS_DIR is declared further down
-const sinceFile = () => SETTINGS_DIR && path.join(SETTINGS_DIR, 'staking-since.json');
-const SINCE_MS = 60000;
-let stakingSince = null;
-
-function nextSince(prev, wallet, staking, now) {
-  if (!staking) return null;
-  if (prev && prev.wallet === wallet) return prev;
-  return { wallet, since: now };
+// Where the current wait for a reward starts: the last reward, or when the wallet's current coins
+// first reached the stake depth if that is later (a reward spends the coins that staked, and they
+// mature again). Null with nothing mature. From the chain, so it survives restarts.
+function stakeStart(matured, lastReward) {
+  if (matured == null) return null;
+  return lastReward != null && lastReward > matured ? { from: lastReward, reward: true } : { from: matured, reward: false };
 }
 
-function loadSince() {
+// The height at which the longest-held of the coins reached the stake depth, or null if none has
+function maturedHeight(utxos, depth, tip) {
+  const oldest = Math.max(-1, ...utxos.map((u) => u.confirmations || 0).filter((c) => c >= depth));
+  return oldest < 0 ? null : tip - oldest + depth;
+}
+
+const blockTimes = new Map(); // height -> block time, for stakeStart
+async function blockTime(height) {
+  if (blockTimes.has(height)) return blockTimes.get(height);
+  const [hash] = await rpcBatch([['getblockhash', [height]]]);
+  const [header] = await rpcBatch([['getblockheader', [hash]]]);
+  if (blockTimes.size > 100) blockTimes.clear();
+  blockTimes.set(height, header.time);
+  return header.time;
+}
+
+// How much of the wait the wallet actually spent staking, sampled every minute in the background
+// so it is counted without the page open, and kept in the settings folder across restarts. A
+// minute counts when it starts and ends staking; a longer gap between samples (the dashboard was
+// down too) does not. tracked is when counting began for this wait, which can be after it started.
+// A function: SETTINGS_DIR is declared further down
+const trackFile = () => SETTINGS_DIR && path.join(SETTINGS_DIR, 'staking-time.json');
+const SAMPLE_MS = 60000;
+const MAX_SAMPLE_GAP = 150;
+let stakeTrack = null;
+
+function nextTrack(prev, wallet, from, staking, now) {
+  if (wallet == null || from == null) return null;
+  if (!prev || prev.wallet !== wallet || prev.from !== from) {
+    return { wallet, from, staked: 0, tracked: Math.max(now, from), last: now, staking };
+  }
+  const gap = now - prev.last;
+  const add = staking && prev.staking && gap > 0 && gap <= MAX_SAMPLE_GAP ? gap : 0;
+  return { ...prev, staked: prev.staked + add, last: now, staking };
+}
+
+function loadTrack() {
   try {
-    const v = JSON.parse(fs.readFileSync(sinceFile(), 'utf8'));
-    if (typeof v.wallet === 'string' && Number.isFinite(v.since)) return v;
+    const v = JSON.parse(fs.readFileSync(trackFile(), 'utf8'));
+    if (typeof v.wallet === 'string' && ['from', 'staked', 'tracked', 'last'].every((k) => Number.isFinite(v[k]))) return v;
   } catch { /* none yet */ }
   return null;
 }
 
 async function trackStaking() {
-  stakingSince = loadSince();
+  stakeTrack = loadTrack();
+  // Left by 1.0.4, which counted from the last restart
+  try { if (SETTINGS_DIR) fs.rmSync(path.join(SETTINGS_DIR, 'staking-since.json'), { force: true }); } catch { /* not ours to remove */ }
   for (;;) {
     try {
-      const name = await currentWallet();
-      let on = false;
-      if (name != null) [{ staking: on }] = await walletRpc([['getstakinginfo']], undefined, name);
-      const next = nextSince(stakingSince, name, Boolean(on), Math.floor(Date.now() / 1000));
-      if (next !== stakingSince) {
-        stakingSince = next;
-        if (sinceFile()) {
+      const s = await cachedStaking();
+      if (s.state === 'running') {
+        const now = Math.floor(Date.now() / 1000);
+        stakeTrack = s.wallet ? nextTrack(stakeTrack, s.name, s.start && s.start.from, s.staking, now) : null;
+        if (trackFile()) {
           try {
-            if (next) fs.writeFileSync(sinceFile(), JSON.stringify(next));
-            else fs.rmSync(sinceFile(), { force: true });
+            if (stakeTrack) fs.writeFileSync(trackFile(), JSON.stringify(stakeTrack));
+            else fs.rmSync(trackFile(), { force: true });
           } catch { /* the folder is not writable: kept in memory only */ }
         }
       }
     } catch { /* node not up yet: keep what we had */ }
-    await sleep(SINCE_MS);
+    await sleep(SAMPLE_MS);
   }
 }
 
 async function staking() {
   const name = await currentWallet();
   if (name == null) return { state: 'running', wallet: false };
-  const [info, winfo, balances, reserve, transactions, chain, unspent] = await rpcSettled([
-    ['getstakinginfo'], ['getwalletinfo'], ['getbalances'], ['reservebalance'],
-    ['listtransactions', ['*', TRANSACTIONS_READ, 0, true]], ['getblockchaininfo'],
-    // Coins short of the stake depth, stake rewards included
-    ['listunspent', [0, MAX_STAKE_DEPTH - 1, [], true, { include_immature_coinbase: true }]],
-  ], name);
+  const [[info, winfo, balances, reserve, transactions, unspent], [chain]] = await Promise.all([
+    rpcSettled([
+      ['getstakinginfo'], ['getwalletinfo'], ['getbalances'], ['reservebalance'],
+      ['listtransactions', ['*', TRANSACTIONS_READ, 0, true]],
+      // Every coin, stake rewards still maturing included
+      ['listunspent', [0, 9999999, [], true, { include_immature_coinbase: true }]],
+    ], name),
+    // Not in the wallet's batch: there the node answers it "Node context not found"
+    rpcSettled([['getblockchaininfo']]),
+  ]);
   throwIfWarmingUp([info, winfo]);
   if (!info.ok) throw new RpcError(info.code, info.message);
   const s = info.value;
@@ -428,6 +461,14 @@ async function staking() {
   const settings = readSettings().values;
   const net = chain.ok ? chain.value.chain : s.chain;
   const stakeDepth = STAKE_DEPTH[net] ?? 10;
+  const utxos = unspent.ok && Array.isArray(unspent.value) ? unspent.value : [];
+  const rewards = stakeRewards(transactions.ok && Array.isArray(transactions.value) ? transactions.value : []);
+  let start = null;
+  const height = chain.ok ? maturedHeight(utxos, stakeDepth, chain.value.blocks) : null;
+  if (height != null) {
+    start = stakeStart(await blockTime(height).catch(() => null), rewards.recent.length ? rewards.recent[0].time : null);
+  }
+  const track = stakeTrack && start && stakeTrack.wallet === name && stakeTrack.from === start.from ? stakeTrack : null;
   return {
     state: 'running',
     wallet: true,
@@ -445,10 +486,11 @@ async function staking() {
     reserve: reserve.ok ? Number(reserve.value.amount) || 0 : null,
     donation: settings.donatetodevfund,
     stakeDepth,
-    stakingSince: s.staking && stakingSince && stakingSince.wallet === name ? stakingSince.since : null,
-    maturity: unspent.ok && Array.isArray(unspent.value) ? maturity(unspent.value, stakeDepth) : null,
+    start,
+    staked: track ? { seconds: track.staked, tracked: track.tracked } : null,
+    maturity: unspent.ok ? maturity(utxos, stakeDepth) : null,
     ...encryptionOf(winfo.ok ? winfo.value : null),
-    rewards: stakeRewards(transactions.ok && Array.isArray(transactions.value) ? transactions.value : []),
+    rewards,
   };
 }
 
@@ -1346,7 +1388,7 @@ if (require.main === module) {
     if (SETTINGS_DIR) {
       fs.mkdirSync(SETTINGS_DIR, { recursive: true });
       fs.chownSync(SETTINGS_DIR, uid, gid);
-      for (const f of [SETTINGS_FILE, sinceFile()]) {
+      for (const f of [SETTINGS_FILE, trackFile()]) {
         try { fs.chownSync(f, uid, gid); } catch { /* not saved yet */ }
       }
     }
@@ -1370,5 +1412,5 @@ if (require.main === module) {
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, peersToRefuse,
-  explainWarnings, maturity, nextSince,
+  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack,
 };
