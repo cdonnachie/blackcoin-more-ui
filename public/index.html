@@ -184,6 +184,14 @@
         </form>
         <p class="muted small">With a passphrase the wallet's keys are encrypted from the start, and it has to be unlocked for staking after every restart of the node. Without one it stakes by itself, and you can still encrypt it later. If you forget the passphrase, nothing gets the wallet back.</p>
         <p class="small" id="create-msg" role="status"></p>
+
+        <h2>Or restore a backup</h2>
+        <p class="muted">A backup downloaded from this page, or one made with <code>backupwallet</code> in Blackcoin More on a computer. The node then reads the chain from where the backup left off, which can take hours for an old one; the coins show once it is done. An encrypted backup keeps its passphrase.</p>
+        <form class="wallet-form" id="restore-form" novalidate>
+          <label>Backup file <input type="file" id="restore-file"></label>
+          <button type="submit" class="primary">Restore wallet</button>
+        </form>
+        <p class="small" id="restore-msg" role="status"></p>
       </div>
 
       <div id="w-body" hidden>
@@ -238,7 +246,12 @@
         <p class="muted small" id="address-note" hidden></p>
 
         <h2>Keeping the wallet</h2>
-        <p class="muted small">The wallet's keys live only in its folder, <code id="wallet-name">main</code>, in the node's data directory, so a backup of that folder is the way to keep it. Umbrel's backups include it.</p>
+        <p class="muted small">The wallet's keys live only in its folder, <code id="wallet-name">main</code>, in the node's data directory. Umbrel's backups include it; a backup downloaded here is a copy you keep yourself, which this page or Blackcoin More on a computer (<code>restorewallet</code>) can restore. It covers the addresses the wallet hands out later too, but take a new one after encrypting the wallet, which gives it new keys for its new addresses, and after adding a key or changing the passphrase.</p>
+        <form class="wallet-form" id="backup-form" novalidate>
+          <label class="inline" id="backup-plain" hidden><input type="checkbox" id="backup-ok"> I understand that the wallet is not encrypted, so the file holds its keys as they are and anyone with it can spend the coins</label>
+          <button type="submit" class="primary">Download a backup</button>
+        </form>
+        <p class="small" id="backup-msg" role="status"></p>
         <details id="key-export">
           <summary class="small">Show an address's private key</summary>
           <p class="muted small">For moving coins to another wallet, such as Blackcoin More on a computer (<code>importprivkey</code>) or Electrum. Anyone who sees the key can spend what the address holds, now and later. This page is not encrypted on its way across your home network, so do this only on a network you trust, and never paste the key into a website.</p>
@@ -264,7 +277,7 @@
 
         <h2>Encryption <span class="state" id="enc-state"></span></h2>
         <div id="enc-none" hidden>
-          <p class="muted small">Without encryption, the wallet's keys sit on disk as they are, and so in any copy or backup of it. A passphrase protects them, but then the wallet stakes only while it is unlocked for staking, and it starts locked after every restart of the node. Encryption cannot be taken off again; the passphrase can be changed. If you forget it, nothing gets the wallet back.</p>
+          <p class="muted small">Without encryption, the wallet's keys sit on disk as they are, and so in any copy or backup of it. A passphrase protects them, but then the wallet stakes only while it is unlocked for staking, and it starts locked after every restart of the node. Encrypting also gives the wallet new keys for the addresses it hands out from then on; coins on its old addresses stay as they are. Encryption cannot be taken off again; the passphrase can be changed. If you forget it, nothing gets the wallet back.</p>
           <form class="wallet-form" id="encrypt-form" novalidate>
             <label>New passphrase <input type="password" id="enc-pass" autocomplete="new-password" minlength="8"></label>
             <label>Repeat it <input type="password" id="enc-pass2" autocomplete="new-password"></label>

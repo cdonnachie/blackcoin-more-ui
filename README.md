@@ -16,6 +16,8 @@ and the wallet's actions below.
 | `/api/staking` | `getstakinginfo`, `getwalletinfo`, `getbalances`, `reservebalance`, `listtransactions`, `getblockchaininfo` |
 | `/api/wallet` | `listwallets` (and `listwalletdir`, `loadwallet` when none is loaded), `getbalances`, `getwalletinfo`, `listunspent`, `listreceivedbyaddress`, `listtransactions` |
 | `/api/wallet/<action>` (POST) | `create`: `createwallet`; `address`: `getnewaddress`; `unlock`: `walletpassphrase`, fully or for staking only; `lock`: `walletlock`; `encrypt`: `encryptwallet`; `passphrase`: `walletpassphrasechange`; `quote`: `fundrawtransaction`; `send`: `sendtoaddress`; `key`: `getaddressinfo`, `listdescriptors true`; `import`: `importdescriptors`; `staking`: `staking` |
+| `/api/wallet-backup` (POST) | `getwalletinfo`, `backupwallet` into `TRANSFER_DIR`; the file is sent and removed |
+| `/api/wallet-restore` (POST, the file as `application/octet-stream`) | `restorewallet` from the uploaded file in `TRANSFER_DIR`, only while the node has no wallet |
 | `/api/charts` | `getblockchaininfo`, then `getblockcount`, `getblockhash` and `getblockheader` for the last 7 days of blocks, read once and kept in memory |
 | `/api/events` | `getblockcount` and `getbestblockhash` every 3 seconds; a new tip is passed on to every open page as a server-sent event |
 | `/api/settings` | none to read; saving writes `settings.conf` and calls `stop` |
@@ -97,8 +99,11 @@ Changing settings or the wallet needs a JSON request from the page's own origin 
 `TRUSTED_PROXY` set, a connection from that proxy. umbrelOS 1.x runs the proxy with the
 login on the host, so its requests arrive from the Docker network's gateway (`gateway`);
 older versions ran it as the app's `app_proxy` container. Started as root, the server gives
-`SETTINGS_DIR` to `RUN_AS` (default `1000:1000`), because an app update has Docker create
-that folder owned by root, and then drops to that user.
+`SETTINGS_DIR` and `TRANSFER_DIR` to `RUN_AS` (default `1000:1000`), because an app update
+has Docker create those folders owned by root, and then drops to that user. `TRANSFER_DIR`
+must be the same folder as the node sees at `NODE_TRANSFER_DIR` (default the same path);
+without it, backup and restore are off. A restore upload is not JSON, so it needs the type
+`application/octet-stream`, which a form on another site cannot send.
 
 ## The wallet
 
@@ -122,10 +127,17 @@ encrypted from the start if a passphrase is given, and loaded at every start. Th
 - **Add a private key** from another wallet (WIF, as `dumpprivkey` gives it): imported as
   `combo(<key>)` with `importdescriptors`, then the node rescans the whole chain for its
   coins in the background.
-- **Encryption**: encrypt (in place: same keys, no restart), unlock for staking only or fully
+- **Encryption**: encrypt (in place, no restart; the node keeps the old keys and starts a new
+  seed for new addresses, so the page asks for a new backup), unlock for staking only or fully
   for 10 minutes, an hour or a day, lock, and change the passphrase.
 - **Keeping it**: the keys live only in the wallet's folder in the node's data directory,
-  and Umbrel's backups include it.
+  and Umbrel's backups include it. **Download a backup** has the node's `backupwallet` write
+  the whole wallet into `TRANSFER_DIR`, a folder the node and the dashboard both mount, and
+  sends it to the browser; an unencrypted wallet's backup needs a tick box first.
+- **Restore a backup**, beside Create while the node has no wallet: the uploaded file goes
+  into `TRANSFER_DIR` and the node's `restorewallet` restores it as `main`. A file the node
+  cannot use fails at once with its reason; a good one then catches up with the chain from
+  where it was taken, which the page shows until it is done.
 
 Only one wallet change runs at a time, a wrong passphrase costs a second, and a passphrase
 or key is passed to the node and dropped: never logged, stored or returned.

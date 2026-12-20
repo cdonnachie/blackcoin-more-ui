@@ -1,6 +1,6 @@
 'use strict';
-// Wallet tab: creating the wallet, receiving with a QR code, sending, key export and import,
-// encryption and unlock. Every change goes through /api/wallet/<action>. Passphrases and keys
+// Wallet tab: creating or restoring the wallet, receiving with a QR code, sending, key export and
+// import, backup, encryption and unlock. Every change goes through /api/wallet/<action>. Passphrases and keys
 // live only in the fields and are cleared after use.
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -48,6 +48,17 @@
     $('send-form').querySelector('button').disabled = !on;
     $('key-form').querySelector('button').disabled = !on;
     $('import-form').querySelector('button').disabled = !on;
+    $('backup-form').querySelector('button').disabled = !on;
+    $('backup-plain').hidden = enc !== 'none';
+    // A restore under way: the forms wait, and the outcome shows once the node is done
+    const restoring = w.enabled && !w.exists && w.restoring;
+    $('create-form').querySelector('button').disabled = !!restoring;
+    $('restore-form').querySelector('button').disabled = !!restoring;
+    if (restoring) {
+      say($('restore-msg'), `Restoring since ${new Date(w.restoring).toLocaleTimeString()}: the node is reading the chain from where the backup left off. The wallet appears here when it is done.`);
+    } else if (w.enabled && !w.exists && w.restoreError) {
+      say($('restore-msg'), `The restore failed: ${w.restoreError}`, 'bad');
+    }
     if (enc === 'staking') {
       $('unlocked-note').textContent = 'Unlocked for staking only, until the node restarts: the wallet stakes, and sending or showing a key still asks for the passphrase. Locking it stops staking.';
     } else if (enc === 'unlocked') {
@@ -113,7 +124,7 @@
       const r = await post('encrypt', { passphrase: pass });
       if (r.error) { say(msg, r.error, 'bad'); return; }
       form.reset();
-      say(msg, 'Encrypted. The wallet is locked now and does not stake: unlock it for staking below or on the Staking tab. Back up its folder again, since earlier copies are not encrypted.', 'ok');
+      say(msg, 'Encrypted. The wallet is locked now and does not stake: unlock it for staking below or on the Staking tab. Download a new backup: earlier ones are not encrypted, and do not have the new keys the wallet now uses for new addresses.', 'ok');
       pollWallet();
       pollStaking();
     });
@@ -275,6 +286,70 @@
       if (r.error) { say(msg, r.error, 'bad'); return; }
       say(msg, 'Added. The node is now searching the chain for its coins; the progress shows above, under the balance.', 'ok');
       pollWallet();
+    });
+  });
+
+  // Backup: the node writes the file, the page saves it under the name the server gives
+  $('backup-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const msg = $('backup-msg');
+    const plain = !$('backup-plain').hidden;
+    if (plain && !$('backup-ok').checked) { say(msg, 'Tick the box to confirm first.', 'bad'); return; }
+    busy(form, async () => {
+      say(msg, 'Asking the node for a backup…');
+      try {
+        const res = await fetch('api/wallet-backup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ unencrypted: plain }),
+        });
+        if (!res.ok) {
+          const r = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          say(msg, r.error, 'bad');
+          return;
+        }
+        const blob = await res.blob();
+        const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name ? name[1] : 'blackcoin-wallet.dat';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        $('backup-ok').checked = false;
+        say(msg, `Saved as ${a.download}. Keep it somewhere other than this Umbrel.`, 'ok');
+      } catch {
+        say(msg, 'The dashboard cannot reach its server.', 'bad');
+      }
+    });
+  });
+
+  // Restore: the file goes up as it is, and the node restores it as this node's wallet
+  $('restore-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const msg = $('restore-msg');
+    const file = $('restore-file').files[0];
+    if (!file) { say(msg, 'Choose the backup file first.', 'bad'); return; }
+    busy(form, async () => {
+      say(msg, 'Sending the backup to the node…');
+      try {
+        const res = await fetch('api/wallet-restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+        });
+        const r = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (r.error) { say(msg, r.error, 'bad'); return; }
+        form.reset();
+        say(msg, r.restoring ? 'Restoring: the node is reading the chain from where the backup left off. The wallet appears here when it is done.' : 'Restored.', 'ok');
+      } catch {
+        say(msg, 'The dashboard cannot reach its server.', 'bad');
+      }
+      pollWallet();
+      pollStaking();
     });
   });
 

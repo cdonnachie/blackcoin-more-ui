@@ -2,7 +2,7 @@
 // Dashboard for a Blackcoin More node. Serves the page in public/ and a small JSON API. The
 // browser never talks to the node: only the calls below are made. The ones that change
 // something (settings, and the wallet: create, receive, send, key export and import, encryption,
-// unlock and staking) take requests from the app's own page alone.
+// unlock, staking, backup and restore) take requests from the app's own page alone.
 //
 // Blackcoin is proof of stake: blocks come from wallets holding coins, not from mining. The node's
 // own wallet stakes while it is loaded, holds mature coins and, when encrypted, is unlocked for
@@ -11,6 +11,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const dns = require('node:dns').promises;
 const geo = require('./geo');
 const keys = require('./keys');
@@ -120,6 +121,8 @@ async function currentWallet() {
   const [loaded] = await rpcBatch([['listwallets']]);
   if (loaded.includes(WALLET_NAME)) return WALLET_NAME;
   if (loaded.length) return loaded[0];
+  // A wallet being restored is in the folder but cannot be loaded until the node has finished
+  if (restoreRunning) return null;
   const [dir] = await rpcBatch([['listwalletdir']]);
   const names = (dir.wallets || []).map((w) => w.name);
   if (!names.length) return null;
@@ -291,7 +294,7 @@ async function wallet() {
     if (e instanceof RpcError && /method not found/i.test(e.message)) return { enabled: false };
     throw e;
   }
-  if (name == null) return { enabled: true, exists: false };
+  if (name == null) return { enabled: true, exists: false, restoring: restoreRunning ? restoreRunning.since : null, restoreError };
   const [balances, info, unspent, received, transactions] = await rpcSettled([
     ['getbalances'], ['getwalletinfo'], ['listunspent', [0]], ['listreceivedbyaddress', [0, true]],
     ['listtransactions', ['*', TRANSACTIONS_READ, 0, true]],
@@ -564,6 +567,7 @@ const WALLET_ACTIONS = {
     if (passphrase != null && passphrase !== '' && (!isText(passphrase) || passphrase.length < MIN_PASSPHRASE)) {
       return [400, { error: `The passphrase needs at least ${MIN_PASSPHRASE} characters.` }];
     }
+    if (restoreRunning) return [409, { error: 'A wallet is being restored.' }];
     if ((await currentWallet()) != null) return [400, { error: 'This node already has a wallet.' }];
     await rpcBatch([['createwallet', [WALLET_NAME, false, false, passphrase || '', false, true, true]]], 60000);
     return [200, { ok: true }];
@@ -592,7 +596,8 @@ const WALLET_ACTIONS = {
     return [200, { ok: true }];
   },
 
-  // A descriptor wallet is encrypted in place: same keys, no restart, and it ends up locked
+  // A descriptor wallet is encrypted in place, with no restart, and ends up locked. It keeps its
+  // keys but gets a new seed for new addresses, so earlier backups do not cover those.
   async encrypt({ passphrase }, name) {
     if (!isText(passphrase) || passphrase.length < MIN_PASSPHRASE) {
       return [400, { error: `The passphrase needs at least ${MIN_PASSPHRASE} characters.` }];
@@ -948,6 +953,120 @@ async function walletPost(req, res, action) {
   }
 }
 
+// Backup and restore pass the wallet file through a folder both containers mount: the node
+// writes a backup there for the page to send, and restores from a file the page put there. Files
+// are removed once used, and any left over are removed at the next start.
+const TRANSFER_DIR = process.env.TRANSFER_DIR || '';
+// The same folder as the node sees it, if it mounts it elsewhere
+const NODE_TRANSFER_DIR = process.env.NODE_TRANSFER_DIR || TRANSFER_DIR;
+const MAX_RESTORE_BYTES = 1024 * 2 ** 20;
+const transferName = () => `wallet-${crypto.randomBytes(12).toString('hex')}.dat`;
+let restoreRunning = null; // { since } while the node restores
+let restoreError = null; // why the last restore failed, until the next attempt
+
+function clearTransfers() {
+  if (!TRANSFER_DIR) return;
+  try {
+    for (const f of fs.readdirSync(TRANSFER_DIR)) if (/^wallet-[0-9a-f]+\.dat$/.test(f)) fs.rmSync(path.join(TRANSFER_DIR, f), { force: true });
+  } catch { /* not there yet */ }
+}
+
+// The whole wallet as the node's backupwallet writes it: every key and address, with labels and
+// history. An encrypted wallet's backup is encrypted with the same passphrase; an unencrypted
+// one is sent only when the page confirms that is understood.
+async function walletBackup(req, res) {
+  if (!TRANSFER_DIR) return sendJson(res, 404, { error: 'Backups are not enabled.' });
+  const input = await trustedJson(req, res, 'The wallet can be backed up');
+  if (input === undefined) return;
+  if (walletBusy) return sendJson(res, 409, { error: 'Another wallet change is still running. Try again in a moment.' });
+  walletBusy = true;
+  const file = transferName();
+  try {
+    const name = await currentWallet();
+    if (name == null) return sendJson(res, 400, { error: 'The node has no wallet yet.' });
+    const [info] = await walletRpc([['getwalletinfo']], undefined, name);
+    if (encryptionOf(info).encryption === 'none' && !(input && input.unencrypted === true)) {
+      return sendJson(res, 400, { error: 'The wallet is not encrypted: confirm that the backup holds its keys as they are.' });
+    }
+    await walletRpc([['backupwallet', [path.posix.join(NODE_TRANSFER_DIR, file)]]], 300000, name);
+    const data = fs.readFileSync(path.join(TRANSFER_DIR, file));
+    const day = new Date().toISOString().slice(0, 10);
+    send(res, 200, 'application/octet-stream', data, {
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="blackcoin-wallet-${day}.dat"`,
+    });
+  } catch (e) {
+    if (e instanceof RpcError) sendJson(res, 400, { error: walletError(e) });
+    else {
+      console.error(`wallet backup: ${e.code || e.name}`);
+      sendJson(res, 500, { error: e.code === 'ENOENT' || e.code === 'EACCES' ? 'The node wrote the backup where the dashboard cannot read it. Restarting the app fixes this.' : 'Internal error.' });
+    }
+  } finally {
+    fs.rmSync(path.join(TRANSFER_DIR, file), { force: true });
+    walletBusy = false;
+  }
+}
+
+// A backup uploaded from the page, restored as the node's wallet with restorewallet. Only while
+// the node has none. The node then reads the chain from where the backup left off, which can take
+// hours for an old one; the page shows that it is restoring until then.
+async function walletRestore(req, res) {
+  if (!TRANSFER_DIR) return sendJson(res, 404, { error: 'Restoring is not enabled.' });
+  // A form on another site cannot send this type, and a script there is stopped by the Origin check
+  const origin = req.headers.origin;
+  if (!/^application\/octet-stream\b/.test(req.headers['content-type'] || '')
+      || (origin && (() => { try { return new URL(origin).host !== req.headers.host; } catch { return true; } })())) {
+    return sendJson(res, 403, { error: 'Refused.' });
+  }
+  if (!await trustedClient(req)) return sendJson(res, 403, { error: 'The wallet can be restored only through the app\'s own page.' });
+  if (walletBusy || restoreRunning) return sendJson(res, 409, { error: 'Another wallet change is still running. Try again in a moment.' });
+  walletBusy = true;
+  const file = transferName();
+  const local = path.join(TRANSFER_DIR, file);
+  let started = false;
+  try {
+    if ((await currentWallet()) != null) return sendJson(res, 400, { error: 'This node already has a wallet.' });
+    let size = 0;
+    const out = await fs.promises.open(local, 'w', 0o600);
+    try {
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_RESTORE_BYTES) return sendJson(res, 413, { error: 'That file is too large to be a wallet backup.' });
+        await out.write(chunk);
+      }
+    } finally {
+      await out.close();
+    }
+    if (!size) return sendJson(res, 400, { error: 'Choose the backup file first.' });
+    restoreError = null;
+    restoreRunning = { since: Date.now() };
+    started = true;
+    const done = rpcBatch([['restorewallet', [WALLET_NAME, path.posix.join(NODE_TRANSFER_DIR, file), true]]], 7 * 24 * 3600 * 1000)
+      // The node's own words: why a file is not a wallet it can use
+      .then(() => null, (e) => e.message)
+      .then((error) => {
+        if (error) console.error(`wallet restore: ${error}`);
+        restoreError = error;
+        restoreRunning = null;
+        fs.rmSync(local, { force: true });
+        cachedWallet.invalidate();
+        cachedStaking.invalidate();
+        return error;
+      });
+    // A file that is not a wallet fails at once; a good one is copied in and then catches up
+    const early = await Promise.race([done, sleep(5000).then(() => undefined)]);
+    if (early) return sendJson(res, 400, { error: early });
+    sendJson(res, 200, { ok: true, restoring: early === undefined });
+  } catch (e) {
+    console.error(`wallet restore: ${e.code || e.name}`);
+    sendJson(res, 500, { error: 'The backup could not be saved for the node to read. Restarting the app fixes this.' });
+  } finally {
+    if (!started) fs.rmSync(local, { force: true });
+    walletBusy = false;
+    cachedWallet.invalidate();
+  }
+}
+
 // Peers running the Blackcoin 30.x daemon, which follows a separate chain, are banned. Its
 // operator runs many nodes in neighbouring addresses, so the ban covers the /24 (IPv6: /48). A
 // banned address is never dialled again and is refused inbound, and the ban list outlives
@@ -1196,6 +1315,8 @@ async function api(res, fn) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (req.method === 'POST' && url.pathname === '/api/settings') return settingsPost(req, res);
+  if (req.method === 'POST' && url.pathname === '/api/wallet-backup') return walletBackup(req, res);
+  if (req.method === 'POST' && url.pathname === '/api/wallet-restore') return walletRestore(req, res);
   if (req.method === 'POST' && url.pathname.startsWith('/api/wallet/')) return walletPost(req, res, url.pathname.slice(12));
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Method not allowed');
   if (url.pathname === '/api/settings') return sendJson(res, 200, settingsInfo());
@@ -1229,10 +1350,15 @@ if (require.main === module) {
         try { fs.chownSync(f, uid, gid); } catch { /* not saved yet */ }
       }
     }
+    if (TRANSFER_DIR) {
+      fs.mkdirSync(TRANSFER_DIR, { recursive: true });
+      fs.chownSync(TRANSFER_DIR, uid, gid);
+    }
     process.setgroups([]);
     process.setgid(gid);
     process.setuid(uid);
   }
+  clearTransfers();
   server.listen(PORT, () => console.log(`Blackcoin More dashboard on port ${PORT}, node RPC at ${RPC_BASE}`));
   watchBlocks();
   refusePeers();
