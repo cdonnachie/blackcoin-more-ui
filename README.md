@@ -50,7 +50,7 @@ cached briefly and shared between open tabs.
 Umbrel's login is in front of the app, so the dashboard has none of its own. The page
 sends a strict Content-Security-Policy, loads nothing from outside (Inter and the logo are
 bundled), and serves only the files in `public/`. Links to blocks and transactions go to
-the chainz.cryptoid.info explorer.
+the blk.explorerhub.net explorer.
 
 ## Staking
 

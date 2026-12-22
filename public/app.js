@@ -6,6 +6,22 @@ const BLOCKS_MS = 15000;
 const NETWORK_MS = 30000;
 const WALLET_MS = 15000;
 const NETWORK_NAMES = { main: '', test: 'Testnet', regtest: 'Regtest' };
+const EXPLORER = 'https://blk.explorerhub.net';
+const explorerBlock = (height) => `${EXPLORER}/block/?blockheight=${height}`;
+const explorerBlockHash = (hash) => `${EXPLORER}/block/?blockhash=${encodeURIComponent(hash)}`;
+const explorerTx = (txid) => `${EXPLORER}/tx/?txid=${encodeURIComponent(txid)}`;
+const explorerAddress = (address) => `${EXPLORER}/address/?address=${encodeURIComponent(address)}`;
+
+// A link that opens in a new tab
+function newTabLink(href, text, className) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  if (className) a.className = className;
+  a.textContent = text;
+  return a;
+}
 
 const fmtInt = (n) => (n == null ? '–' : Number(n).toLocaleString('en-US'));
 // Stake weights come from the node in satoshis
@@ -234,12 +250,8 @@ function renderStatus(s) {
 function renderBlocks(blocks) {
   $('blocks').replaceChildren(...blocks.map((b) => {
     const li = document.createElement('li');
-    const h = document.createElement('span');
-    h.className = 'h mono';
-    h.textContent = fmtInt(b.height);
-    const hash = document.createElement('span');
-    hash.className = 'hash mono small';
-    hash.textContent = b.hash;
+    const h = newTabLink(explorerBlockHash(b.hash), fmtInt(b.height), 'h mono');
+    const hash = newTabLink(explorerBlockHash(b.hash), b.hash, 'hash mono small');
     hash.title = b.hash;
     const when = document.createElement('span');
     when.className = 'when small';
@@ -306,7 +318,8 @@ function renderWallet(w) {
   const addresses = w.addresses || [];
   if (addresses.length) {
     $('address-rows').replaceChildren(...addresses.map((a) => {
-      const tr = row([[a.address, 'mono'], [fmtQuantity(a.blk), 'num mono'], [a.maturing ? fmtQuantity(a.maturing) : '', 'num mono']]);
+      const tr = row([['', 'mono'], [fmtQuantity(a.blk), 'num mono'], [a.maturing ? fmtQuantity(a.maturing) : '', 'num mono']]);
+      tr.firstChild.append(newTabLink(explorerAddress(a.address), a.address));
       const td = document.createElement('td');
       td.className = 'num';
       const btn = document.createElement('button');

@@ -173,7 +173,6 @@
   });
 
   // Send: Review asks the node for the fee without signing; Send then signs and sends that
-  const explorerTx = (txid) => `https://chainz.cryptoid.info/blk/tx.dws?${txid}.htm`;
   const fmtAmount = (n) => `${Number(n).toLocaleString('en-US', { maximumFractionDigits: 8 })} BLK`;
   let pending = null; // what Review showed, sent as it is by Send
 
@@ -232,12 +231,7 @@
     $('send-form').reset();
     $('send-amount').disabled = false;
     msg.className = 'small ok';
-    const link = document.createElement('a');
-    link.href = explorerTx(r.txid);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.className = 'mono';
-    link.textContent = r.txid;
+    const link = newTabLink(explorerTx(r.txid), r.txid, 'mono');
     msg.replaceChildren(`Sent${r.fee != null ? `, fee ${fmtAmount(r.fee)}` : ''}. Transaction `, link);
     pollWallet();
   });

@@ -124,6 +124,8 @@ main > * { min-width: 0; }
 .blocks .hash { grid-area: hash; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blocks .when { grid-area: when; color: var(--muted); text-align: right; white-space: nowrap; }
 .blocks li:last-child { border-bottom: 0; }
+.blocks a, #address-rows a { text-decoration: none; }
+.blocks a:hover, #address-rows a:hover { text-decoration: underline; }
 .blocks li.new { animation: arrive 2.4s ease-out; }
 @keyframes arrive { from { background: rgba(62, 242, 161, 0.16); } to { background: transparent; } }
 #updated.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--spring); margin-right: 6px; vertical-align: 1px; }

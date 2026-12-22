@@ -1,9 +1,9 @@
 'use strict';
 // Staking tab: whether the wallet stakes and, if not, why; unlock for staking; the switch; and
-// the rewards. Uses fmtWeight, fmtBlk, fmtDuration, fmtInt, fmtAgo and pollStaking from app.js.
+// the rewards. Uses fmtWeight, fmtBlk, fmtDuration, fmtInt, fmtAgo, pollStaking,
+// explorerBlock and newTabLink from app.js.
 (function () {
   const $ = (id) => document.getElementById(id);
-  const EXPLORER_BLOCK = 'https://chainz.cryptoid.info/blk/block.dws?';
   let last = null;
 
   // What the wallet is doing, in a word and a sentence, with what the page offers to change it
@@ -84,14 +84,8 @@
     when.title = new Date(r.time * 1000).toLocaleString();
     const block = document.createElement('td');
     block.className = 'num mono';
-    if (r.height != null) {
-      const a = document.createElement('a');
-      a.href = EXPLORER_BLOCK + r.height + '.htm';
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = fmtInt(r.height);
-      block.append(a);
-    } else block.textContent = '–';
+    if (r.height != null) block.append(newTabLink(explorerBlock(r.height), fmtInt(r.height)));
+    else block.textContent = '–';
     const amount = document.createElement('td');
     amount.className = 'num mono';
     amount.textContent = fmtBlk(r.amount);
