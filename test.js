@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, oldBans,
-  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack,
+  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack, yearlyReturn,
 } = require('./server.js');
 const keys = require('./keys.js');
 const { qrMatrix } = require('./public/qr.js');
@@ -16,6 +16,15 @@ const { qrMatrix } = require('./public/qr.js');
 test('stake weight: difficulty x 2^32 per second, x16 timestamps, x1.1429 as the node does', () => {
   assert.equal(stakeWeight(64, 64), 2 ** 32 * 16 * 1.1429);
   assert.equal(stakeWeight(10, 0), 0, 'no time, no rate');
+});
+
+test('yearly return: 1.5 BLK every 64 s shared by the network weight, less the fund', () => {
+  const y = yearlyReturn(2_633_457e8, 1_522e8, 20);
+  assert.ok(Math.abs(y.gross - 28.09) < 0.01, y.gross);
+  assert.ok(Math.abs(y.net - 22.47) < 0.01, y.net);
+  assert.ok(Math.abs(y.coins - 342.0) < 0.5, y.coins);
+  assert.strictEqual(yearlyReturn(0, 1e8, 20), null);
+  assert.strictEqual(yearlyReturn(1e14, 0, 0).coins, 0);
 });
 
 test('block stats: counts in the window, weight from proof-of-stake blocks only', () => {

@@ -138,6 +138,7 @@
     $('st-share').textContent = s.netWeight && s.weight ? `${(100 * s.weight / s.netWeight).toPrecision(2)}%` : '–';
     $('st-expected').textContent = s.staking && s.expectedTime ? `about ${fmtDuration(s.expectedTime)}` : '–';
     $('st-chance').textContent = s.staking && s.expectedTime ? chance(s.expectedTime) : '–';
+    $('st-yearly').textContent = yearlyText(s);
     sinceText(s);
     $('st-reserve').textContent = s.reserve == null ? '–' : s.reserve ? fmtBlk(s.reserve) : 'nothing';
     $('st-donation').textContent = s.donation == null ? '–' : `${s.donation}% of each reward${s.donation === 20 ? ' (Blackcoin More\'s default)' : ''}, set on the Settings tab`;

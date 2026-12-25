@@ -24,6 +24,16 @@ function newTabLink(href, text, className) {
 }
 
 const fmtInt = (n) => (n == null ? '–' : Number(n).toLocaleString('en-US'));
+const fmtPct = (n) => `${n >= 10 ? Math.round(n) : n.toFixed(1)}%`;
+
+// The yearly return at the network's current stake (server.js yearlyReturn)
+function yearlyText(s) {
+  const y = s.yearly;
+  if (!y) return '–';
+  const fund = s.donation ? ` (${fmtPct(y.net)} after the development fund)` : '';
+  const coins = y.coins ? `, about ${fmtInt(Math.round(y.coins))} BLK a year for this wallet${s.donation ? ' after the fund' : ''}` : '';
+  return `about ${fmtPct(y.gross)}${fund}${coins}`;
+}
 // Stake weights come from the node in satoshis
 const fmtWeight = (sats) => (sats == null ? '–' : `${Math.round(sats / 1e8).toLocaleString('en-US')} BLK`);
 const fmtBlk = (n) => (n == null ? '–' : `${fmtQuantity(n)} BLK`);
@@ -286,7 +296,7 @@ function renderStakingTile(s) {
   if (!s.wallet) {
     $('stake-word').textContent = 'No wallet';
     $('stake-note').textContent = 'Create one on the Wallet tab to stake.';
-    ['stake-weight', 'stake-expected', 'stake-week'].forEach((id) => { $(id).textContent = '–'; });
+    ['stake-weight', 'stake-expected', 'stake-week', 'stake-yearly'].forEach((id) => { $(id).textContent = '–'; });
     return;
   }
   const v = window.stakingView ? window.stakingView(s) : { word: s.staking ? 'Staking' : 'Not staking', reason: '' };
@@ -295,6 +305,7 @@ function renderStakingTile(s) {
   $('stake-weight').textContent = fmtWeight(s.weight);
   $('stake-expected').textContent = s.staking && s.expectedTime ? `about every ${fmtDuration(s.expectedTime)}` : '–';
   $('stake-week').textContent = fmtBlk(s.rewards.week);
+  $('stake-yearly').textContent = s.yearly ? `about ${fmtPct(s.donation ? s.yearly.net : s.yearly.gross)}${s.donation ? ' after fund' : ''}` : '–';
   if (s.netWeight) {
     lastNetWeight = s.netWeight;
     $('net-weight').textContent = fmtWeight(s.netWeight);

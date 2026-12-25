@@ -235,6 +235,18 @@ async function latestBlocks() {
 // timestamp in 16, and the node scales the rate by 1.1429. In satoshis.
 const STAKE_TIMESTAMPS = 16;
 const NET_WEIGHT_SCALE = 1.1429;
+// Every block pays a fixed 1.5 BLK (GetProofOfStakeSubsidy), one every 64 s, so all stakers share a
+// fixed yearly amount in proportion to their weight. Weights in satoshis; donation in percent.
+const STAKE_SUBSIDY = 1.5;
+const TARGET_SPACING = 64;
+const BLOCKS_A_YEAR = (365.25 * 86400) / TARGET_SPACING;
+function yearlyReturn(netWeight, weight, donation) {
+  if (!netWeight) return null;
+  const gross = (100 * BLOCKS_A_YEAR * STAKE_SUBSIDY) / (netWeight / 1e8);
+  const keep = 1 - (Number(donation) || 0) / 100;
+  return { gross, net: gross * keep, coins: weight ? (weight / 1e8) * (gross / 100) * keep : 0 };
+}
+
 function stakeWeight(sumDifficulty, seconds) {
   return seconds > 0 ? (sumDifficulty * 2 ** 32 / seconds) * STAKE_TIMESTAMPS * NET_WEIGHT_SCALE : 0;
 }
@@ -478,6 +490,7 @@ async function staking() {
     weight: s.weight ?? 0,
     netWeight: s.netstakeweight ?? 0,
     expectedTime: s.expectedtime ?? 0,
+    yearly: yearlyReturn(s.netstakeweight ?? 0, s.weight ?? 0, settings.donatetodevfund),
     difficulty: s.difficulty ?? null,
     searchInterval: s['search-interval'] ?? null,
     synced: chain.ok ? !chain.value.initialblockdownload : null,
@@ -1399,5 +1412,5 @@ if (require.main === module) {
 module.exports = {
   throwIfWarmingUp, cached, classifyFetchError, peerNetwork, splitUnits, server,
   encryptionOf, addressList, stakeRewards, stakeWeight, blockStats, stakingWidgetItem, oldBans,
-  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack,
+  explainWarnings, maturity, stakeStart, maturedHeight, nextTrack, yearlyReturn,
 };
