@@ -27,6 +27,16 @@
   </header>
 
   <main>
+    <section class="card locked" id="locked" role="region" aria-labelledby="locked-title" hidden>
+      <p class="locked-title" id="locked-title"><span class="dot bad"></span><strong>The wallet is locked, so it is not staking</strong></p>
+      <p class="small" id="locked-why">It locks itself whenever the node restarts, which an app update or an Umbrel restart does. Unlock it for staking to start again: sending still asks for the passphrase.</p>
+      <form class="wallet-form" id="locked-form" novalidate>
+        <label>Wallet passphrase <input type="password" id="locked-pass" autocomplete="current-password"></label>
+        <button type="submit" class="primary">Unlock for staking</button>
+      </form>
+      <p class="small" id="locked-msg" role="status"></p>
+    </section>
+
     <section class="card hero">
       <canvas id="globe" class="globe" role="img" aria-label="Globe with a line from this node to each peer"></canvas>
       <div class="hero-body">

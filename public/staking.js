@@ -117,17 +117,31 @@
     el.title = title;
   }
 
+  // The banner above everything, on every tab, while a wallet meant to stake is locked. It takes
+  // the place of the Staking tab's own unlock form, so there is one passphrase box, not two.
+  function banner(s) {
+    const show = Boolean(s.wallet && s.enabled && s.encryption === 'locked');
+    const was = !$('locked').hidden;
+    $('locked').hidden = !show;
+    if (!show && was) $('locked-pass').value = '';
+    $('locked-why').textContent = s.synced === false
+      ? 'It locks itself whenever the node restarts, which an app update or an Umbrel restart does. Unlock it now and it starts staking once the node has caught up; sending still asks for the passphrase.'
+      : 'It locks itself whenever the node restarts, which an app update or an Umbrel restart does. Unlock it for staking to start again: sending still asks for the passphrase.';
+    return show;
+  }
+
   function update(s) {
     if (!s || s.state !== 'running') return;
     last = s;
+    const locked = banner(s);
     $('st-nowallet').hidden = s.wallet;
     $('st-body').hidden = !s.wallet;
     if (!s.wallet) return;
     const v = view(s);
     $('st-dot').className = `dot ${v.kind === 'ok' ? 'ok' : v.kind === 'bad' ? 'bad' : v.kind === 'sync' ? 'sync' : ''}`;
     $('st-word').textContent = v.word;
-    $('st-reason').textContent = v.reason;
-    $('st-unlock-form').hidden = !v.unlock;
+    $('st-reason').textContent = locked ? 'The wallet is encrypted and locked, so it cannot stake. Unlock it for staking in the box at the top of the page; it stays unlocked for staking until the node restarts.' : v.reason;
+    $('st-unlock-form').hidden = !v.unlock || locked;
     $('st-unlock-note').hidden = s.encryption !== 'staking';
     const toggle = $('st-toggle');
     toggle.hidden = !v.toggle;
@@ -168,17 +182,24 @@
     }
   }
 
-  $('st-unlock-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = e.currentTarget.querySelector('button');
-    btn.disabled = true;
-    say($('st-msg'), 'Unlocking…');
-    const r = await post('unlock', { passphrase: $('st-pass').value, staking: true });
-    btn.disabled = false;
-    $('st-pass').value = '';
-    say($('st-msg'), r.error || 'Unlocked for staking.', r.error ? 'bad' : 'ok');
-    pollStaking();
-  });
+  // Both unlock forms, the banner's and the Staking tab's, do the same thing
+  function unlockForm(form, pass, msg) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      say(msg, 'Unlocking…');
+      const r = await post('unlock', { passphrase: pass.value, staking: true });
+      btn.disabled = false;
+      pass.value = '';
+      // The banner goes once the wallet is unlocked, so its success is said on the Staking tab too
+      say(r.error ? msg : $('st-msg'), r.error || 'Unlocked for staking.', r.error ? 'bad' : 'ok');
+      if (!r.error) say($('locked-msg'), '');
+      pollStaking();
+    });
+  }
+  unlockForm($('st-unlock-form'), $('st-pass'), $('st-msg'));
+  unlockForm($('locked-form'), $('locked-pass'), $('locked-msg'));
 
   $('st-toggle').addEventListener('click', async () => {
     if (!last) return;
